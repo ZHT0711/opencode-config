@@ -1,0 +1,95 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "disabled_providers": [],
+  "provider": {
+    "freeeai": {
+      "name": "freeai",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "https://ai.lfree.org/bot/V6Fmo8upK8OV"
+      },
+      "models": {
+        "mimo-v2.6-flash": {
+          "name": "mimo-v2.6-flash"
+        }
+      }
+    },
+    "xingchi": {
+      "name": "xingchi",
+      "npm": "@ai-sdk/openai",
+      "options": {
+        "baseURL": "https://api.xingchiapi.com",
+        "apiKey": "{env:XINGCHI_API_KEY}"
+      },
+      "models": {
+        "gpt-6.1-sol": {
+          "name": "6.1s"
+        }
+      }
+    },
+    "xingchi-copy": {
+      "name": "xingchi",
+      "npm": "@ai-sdk/openai",
+      "options": {
+        "baseURL": "https://api.xingchiapi.com",
+        "apiKey": "{env:XINGCHI_COPY_API_KEY}"
+      },
+      "models": {
+        "claude-opus-4-8": {
+          "name": "claude-opus-4-8",
+          "limit": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": true
+        },
+        "claude-opus-5": {
+          "name": "claude-opus-5",
+          "limit": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": true
+        },
+        "claude-opus-5-5": {
+          "name": "claude-opus-5-5",
+          "limit": {
+            "context": 1000000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "reasoning": true
+        }
+      }
+    }
+  }
+}
