@@ -8,22 +8,30 @@
 //
 // V1（桌面端）：没有改写响应的钩子。V1 的压缩请求本来就是一条纯文本消息，不会触发限制，
 // 所以在会话因这个错误停下后调用压缩，再用原来的模型、变体和 agent 发一条继续消息。
+//
+// 指定的 subscription key / API endpoint 错误：只重试，不压缩。V2 交给内置重试策略，
+// 保留最大尝试次数；V1 在空闲后发继续消息，同一会话 2 分钟内最多自动重试一次。
 
 import { appendFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
 const PATTERNS = [/session_turn_limit_exceeded/, /已回复\s*\d+\s*轮[\s\S]*?达到上限/, /reached\s+\d+\s+model\s+turns/i]
+const SUBSCRIPTION_ERROR = /Access denied due to invalid subscription key or wrong API endpoint\./i
 
 const LOG_FILE = join(homedir(), ".local/share/opencode/log/auto-compact-turn-limit.log")
 
 const CONTINUE_TEXT = "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
 
-// 压缩并继续后这么久内又撞上限，说明压缩没解决问题，不再重复压缩。
+// 压缩或重试后这么久内再次触发同类错误，不再重复自动恢复。
 const RETRY_GUARD_MS = 2 * 60_000
 
 function isTurnLimit(text: string) {
   return PATTERNS.some((pattern) => pattern.test(text))
+}
+
+function isSubscriptionError(text: string) {
+  return SUBSCRIPTION_ERROR.test(text)
 }
 
 function log(line: string) {
@@ -54,6 +62,13 @@ function errorText(error: any) {
 export default {
   id: "local.auto-compact-turn-limit",
   async setup(ctx: any) {
+    await ctx.session.hook("retry", (event: any) => {
+      if (!isSubscriptionError(event.error.message ?? "")) return
+      const delay = Math.min(1000 * 2 ** Math.max(0, event.attempt - 2), 30_000)
+      event.decision = { retry: true, delay }
+      log(`${event.sessionID} subscription key / endpoint error, retrying in ${delay}ms`)
+    })
+
     await ctx.session.hook("http.response", async (event: any) => {
       if (event.kind !== "primary" && event.kind !== "compaction") return
       if (event.response.status !== 400) return
@@ -73,9 +88,10 @@ export default {
   },
   async server(input: any) {
     const client = input.client
-    // phase "waiting"：撞上限后等出错的那一轮结束；"compacting"：已请求压缩，等压缩那一轮结束。
+    // phase "waiting" / "retrying"：等出错的那一轮结束；"compacting"：已请求压缩，等压缩结束。
     const sessions = new Map<string, any>()
     const continued = new Map<string, number>()
+    const retried = new Map<string, number>()
 
     function drop(sessionID: string, state: any) {
       if (sessions.get(sessionID) !== state) return
@@ -85,6 +101,43 @@ export default {
 
     async function messages(sessionID: string) {
       return (await client.session.messages({ path: { id: sessionID }, throwOnError: true })).data ?? []
+    }
+
+    async function retry(sessionID: string, state: any) {
+      const session = (await client.session.get({ path: { id: sessionID }, throwOnError: true })).data
+      if (session?.parentID) {
+        drop(sessionID, state)
+        log(`${sessionID} subscription key / endpoint error in a subagent session, skipped`)
+        return
+      }
+      const last = retried.get(sessionID)
+      if (last !== undefined && Date.now() - last < RETRY_GUARD_MS) {
+        drop(sessionID, state)
+        log(`${sessionID} subscription key / endpoint error again right after retrying, giving up`)
+        return
+      }
+      const user = (await messages(sessionID)).findLast(
+        (m: any) => m.info.role === "user" && m.info.model && !m.parts.some((p: any) => p.type === "compaction"),
+      )
+      if (sessions.get(sessionID) !== state) return
+      drop(sessionID, state)
+      if (!user) {
+        log(`${sessionID} subscription key / endpoint error but no user message found, skipped`)
+        return
+      }
+      const { agent, model } = user.info
+      retried.set(sessionID, Date.now())
+      await client.session.promptAsync({
+        path: { id: sessionID },
+        body: {
+          agent,
+          model: { providerID: model.providerID, modelID: model.modelID },
+          ...(model.variant ? { variant: model.variant } : {}),
+          parts: [{ type: "text", text: CONTINUE_TEXT, synthetic: true, metadata: { subscription_retry: true } }],
+        },
+        throwOnError: true,
+      })
+      log(`${sessionID} subscription key / endpoint error, continuing without compaction`)
     }
 
     async function compact(sessionID: string, state: any) {
@@ -158,8 +211,10 @@ export default {
           const state = sessions.get(sessionID)
 
           if (type === "session.error") {
-            if (state || !isTurnLimit(JSON.stringify(event.properties.error ?? ""))) return
-            sessions.set(sessionID, { phase: "waiting" })
+            if (state) return
+            const text = JSON.stringify(event.properties.error ?? "")
+            if (isSubscriptionError(text)) sessions.set(sessionID, { phase: "retrying" })
+            else if (isTurnLimit(text)) sessions.set(sessionID, { phase: "waiting" })
             return
           }
           if (!state) return
@@ -167,7 +222,7 @@ export default {
           if (type === "session.status" && event.properties.status?.type === "busy") {
             clearTimeout(state.timer)
             // 等待期间会话又跑起来了（用户自己发了消息或手动压缩），交给那一轮处理。
-            if (state.phase === "waiting") drop(sessionID, state)
+            if (state.phase !== "compacting") drop(sessionID, state)
             else state.busy = true
             return
           }
@@ -178,7 +233,7 @@ export default {
           // 否则新的压缩请求会挂到还没退出的那一轮上，不会被执行。
           clearTimeout(state.timer)
           state.timer = setTimeout(() => {
-            const step = state.phase === "waiting" ? compact : resume
+            const step = state.phase === "retrying" ? retry : state.phase === "waiting" ? compact : resume
             step(sessionID, state).catch((error: any) => {
               drop(sessionID, state)
               log(`${sessionID} recovery failed: ${errorText(error)}`)
