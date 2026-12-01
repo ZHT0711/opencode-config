@@ -5,7 +5,7 @@
 ## 内容
 
 - `opencode.example.jsonc`：provider 配置，apiKey 已换成 `{env:...}` 占位。
-- `plugins/auto-compact-turn-limit.ts`：中转站报「当前会话模型已回复 100 轮，达到上限」时自动 compact；如果 `/goal` 因此被暂停，压缩完成后自动 `/goal resume`。日志写在 `~/.local/share/opencode/log/auto-compact-turn-limit.log`。
+- `plugins/auto-compact-turn-limit.ts`：中转站报「当前会话模型已回复 100 轮，达到上限」时，交给 OpenCode 内置的超长恢复自动 compact 并重试这一步（`/goal` 不会被暂停）；压缩请求本身被拒时改用纯文本历史重发。依赖默认的 `compaction.auto: true`。桌面端（V1）在会话因这个错误停下约 1 秒后自动 compact，再用原来的模型、变体和 agent 发一条继续消息；子 agent 会话不处理。日志写在 `~/.local/share/opencode/log/auto-compact-turn-limit.log`。
 
 ## 使用
 
