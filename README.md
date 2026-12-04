@@ -1,3 +1,6 @@
+> [!NOTE]
+> 本仓库已迁移到 [Codeberg](https://codeberg.org/skowosy/opencode-config)。后续更新请前往 Codeberg；此 GitHub 仓库归档保留历史。
+
 # opencode-config
 
 我的 [OpenCode](https://opencode.ai) 全局配置（OpenCode 2.3.0）。
